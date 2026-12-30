@@ -27,7 +27,8 @@ Neutral-Ai/
 │   └── database-schema.md
 ├── supabase/
 │   └── migrations/
-│       └── 001_initial_schema.sql
+│       ├── 001_initial_schema.sql
+│       └── 002_pgvector_chunks.sql
 └── apps/
     └── backend/
         ├── .env.example
@@ -121,11 +122,18 @@ I created and executed `001_initial_schema.sql` in the Supabase SQL Editor, prov
 - Ran `.\.venv\Scripts\python.exe -m pytest -v` on `tests/test_procurement.py`:
   - `test_health_and_me`: **PASSED**
   - `test_laptop_shortage_and_full_approval_workflow`: **PASSED** (verifies 100 requested - 20 available = 80 shortage, early PR block `400`, employee finance approval block `403`, Finance + Management approvals, idempotent PR creation + replay, ERP transaction verification, and audit events).
-- **Result:** `2 passed in 1.00s`.
+- **Result:** `2 passed in 0.71s` (re-verified after bumping `pydantic>=2.12.5,<3.0.0` for `google-genai==3.12.0` compatibility).
 
 ---
 
-## 5. Git & Supabase State
+## 5. Additional Updates & Integration Alignment
+- **`supabase/migrations/002_pgvector_chunks.sql`** (`7680d58`): Added `pgvector` extension, `currency` and `warranty_years` columns/constraints on `supplier_quotations`, and `policy_chunks` table (`VECTOR(768)`).
+- **`apps/backend/requirements.txt`** (`03dd42a`): Updated `pydantic>=2.12.5,<3.0.0` for compatibility with Member 3's `google-genai==3.12.0`.
+- **Contract Alignment with Member 3 (`feature/ai-rag`)**: Agreed on 768-dim embeddings, `supplier_quotations` schema, human-only final supplier selection, and wiring `AIServiceBoundary.query_policy()` → `RAGPolicyService.query_policy()` after merging into `develop`.
+
+---
+
+## 6. Git & Supabase State
 - **Supabase**: Project created, `.env` configured locally (excluded from git), and `001_initial_schema.sql` executed in Supabase SQL Editor.
 - **GitHub**: Committed and pushed to `origin/feature/backend` (sanitized `.env.example` so no secrets are in git history).
 - **Next**: Open PR from `feature/backend` → `develop` and integrate Member 3's `002_pgvector_chunks.sql` migration and AI/RAG service adapter when ready.
