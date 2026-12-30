@@ -53,17 +53,22 @@ class ProcurementService:
         )
         return ProcurementRequestResponse(**record, approvals={})
 
-    def get_request(self, request_id: str) -> ProcurementRequestResponse:
+    def get_request(self, request_id: str, user: CurrentUser) -> ProcurementRequestResponse:
         record = repo.get_request(request_id)
         if not record:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+        if user.role == "employee" and record["requester_id"] != user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to view this request")
         approvals = repo.get_approvals(request_id)
         return ProcurementRequestResponse(**record, approvals=approvals)
 
-    def list_requests(self) -> list[ProcurementRequestResponse]:
+    def list_requests(self, user: CurrentUser) -> list[ProcurementRequestResponse]:
+        records = repo.list_requests()
+        if user.role == "employee":
+            records = [r for r in records if r["requester_id"] == user.id]
         return [
             ProcurementRequestResponse(**r, approvals=repo.get_approvals(r["id"]))
-            for r in repo.list_requests()
+            for r in records
         ]
 
     def process_approval(
@@ -72,6 +77,25 @@ class ProcurementService:
         record = repo.get_request(payload.request_id)
         if not record:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+
+        if record["requester_id"] == user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Self-approval is not permitted",
+            )
+
+        if record["status"] == "REJECTED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot approve or modify a rejected request",
+            )
+
+        existing_approvals = repo.get_approvals(payload.request_id)
+        if approval_type in existing_approvals:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{approval_type.capitalize()} approval has already been recorded",
+            )
 
         repo.set_approval(
             payload.request_id,
@@ -84,15 +108,17 @@ class ProcurementService:
         )
 
         approvals = repo.get_approvals(payload.request_id)
+        fin_approved = approvals.get("finance", {}).get("decision") == "APPROVED"
+        mgt_approved = approvals.get("management", {}).get("decision") == "APPROVED"
+
         if payload.decision == "REJECTED":
             new_status = "REJECTED"
-        elif (
-            approvals.get("finance", {}).get("decision") == "APPROVED"
-            and approvals.get("management", {}).get("decision") == "APPROVED"
-        ):
+        elif fin_approved and mgt_approved:
             new_status = "APPROVED"
-        elif approvals.get("finance", {}).get("decision") == "APPROVED":
+        elif fin_approved:
             new_status = "FINANCE_APPROVED"
+        elif mgt_approved:
+            new_status = "MANAGEMENT_APPROVED"
         else:
             new_status = "PENDING_APPROVAL"
 
@@ -130,6 +156,12 @@ class ProcurementService:
         record = repo.get_request(payload.request_id)
         if not record:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found")
+
+        if user.role == "employee" and record["requester_id"] != user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to create purchase requisition for this request",
+            )
 
         approvals = repo.get_approvals(payload.request_id)
         if (

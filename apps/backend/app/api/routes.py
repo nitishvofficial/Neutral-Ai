@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, status
+from fastapi import APIRouter, Depends, Header, Response, status
 
 from app.core.security import CurrentUser, get_current_user, require_roles
 from app.db.repository import repo
@@ -45,12 +45,12 @@ def create_request(
 
 @router.get("/requests", response_model=list[ProcurementRequestResponse])
 def list_requests(user: CurrentUser = Depends(get_current_user)):
-    return procurement_service.list_requests()
+    return procurement_service.list_requests(user)
 
 
 @router.get("/requests/{request_id}", response_model=ProcurementRequestResponse)
 def get_request(request_id: str, user: CurrentUser = Depends(get_current_user)):
-    return procurement_service.get_request(request_id)
+    return procurement_service.get_request(request_id, user)
 
 
 @router.post("/inventory/check", response_model=InventoryCheckResponse)
@@ -66,7 +66,15 @@ def query_knowledge(
     payload: KnowledgeQueryRequest,
     user: CurrentUser = Depends(get_current_user),
 ):
-    return ai_service.query_policy(payload.query)
+    result = ai_service.query_policy(payload.query)
+    repo.add_audit_event(
+        actor_id=user.id,
+        action="AI_POLICY_QUERIED",
+        entity_type="knowledge_query",
+        entity_id="policy-rag",
+        details={"citations_count": len(result.citations)},
+    )
+    return result
 
 
 @router.post("/quotes/compare", response_model=QuoteCompareResponse)
@@ -74,7 +82,15 @@ def compare_quotes(
     payload: QuoteCompareRequest,
     user: CurrentUser = Depends(get_current_user),
 ):
-    return ai_service.compare_quotes(payload.request_id, payload.material_code, payload.quantity)
+    result = ai_service.compare_quotes(payload.request_id, payload.material_code, payload.quantity)
+    repo.add_audit_event(
+        actor_id=user.id,
+        action="QUOTES_COMPARED",
+        entity_type="procurement_request",
+        entity_id=payload.request_id,
+        details={"quantity": payload.quantity, "suppliers_count": len(result.quotes)},
+    )
+    return result
 
 
 @router.post("/approvals/finance", response_model=ApprovalResponse)
@@ -102,11 +118,15 @@ def approve_management(
 )
 def create_purchase_requisition(
     payload: PurchaseRequisitionRequest,
+    response: Response,
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     user: CurrentUser = Depends(get_current_user),
 ):
     key = idempotency_key or payload.request_id
-    return procurement_service.create_purchase_requisition(payload, key, user)
+    result = procurement_service.create_purchase_requisition(payload, key, user)
+    if result.idempotent_replay:
+        response.status_code = status.HTTP_200_OK
+    return result
 
 
 @router.get("/erp/transactions/{transaction_id}", response_model=ERPTransactionResponse)
@@ -119,4 +139,5 @@ def verify_erp_transaction(
 
 @router.get("/audit/events", response_model=list[AuditEventResponse])
 def list_audit_events(user: CurrentUser = Depends(get_current_user)):
+    require_roles("finance", "management", "admin")(user)
     return [AuditEventResponse(**e) for e in repo.list_audit_events()]

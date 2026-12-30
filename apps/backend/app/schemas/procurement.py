@@ -60,14 +60,19 @@ class SupplierQuote(BaseModel):
     supplier_id: str
     supplier: str
     unit_price: float
-    lead_time_days: int
-    score: float
+    total_price: float
+    currency: str
+    warranty_years: float
+    delivery_time_days: int
 
 
 class QuoteCompareResponse(BaseModel):
     request_id: str
-    recommended_supplier: str
+    currency: str
+    quantity: int
     quotes: list[SupplierQuote]
+    comparison_highlights: dict[str, Any] = Field(default_factory=dict)
+    human_selection_required: bool = True
 
 
 class ApprovalRequest(BaseModel):
