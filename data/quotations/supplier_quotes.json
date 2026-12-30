@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "description": "Illustrative demonstration supplier quotations for procurement comparison (not real vendor offers).",
+    "item": "laptops",
+    "currency": "INR",
+    "is_demo_data": true
+  },
+  "quantity": 80,
+  "quotations": [
+    {
+      "supplier": "Supplier A",
+      "unit_price": 55000,
+      "currency": "INR",
+      "delivery_days": 15,
+      "warranty_years": 2
+    },
+    {
+      "supplier": "Supplier B",
+      "unit_price": 52000,
+      "currency": "INR",
+      "delivery_days": 25,
+      "warranty_years": 3
+    },
+    {
+      "supplier": "Supplier C",
+      "unit_price": 58000,
+      "currency": "INR",
+      "delivery_days": 10,
+      "warranty_years": 3
+    }
+  ]
+}
