@@ -1,0 +1,107 @@
+"""Member 3 RAG ingestion, embedding, retrieval, and grounded answering module."""
+
+from .answer_generator import (
+    ABSTAIN_MESSAGE,
+    ACTION_REFUSAL_MESSAGE,
+    CitationDetail,
+    GeminiAnswerGenerator,
+    GeneratedAnswer,
+    build_grounded_prompt,
+    format_citation,
+    is_action_or_override_request,
+)
+from .chunker import (
+    DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
+    chunk_document,
+    chunk_text,
+    make_chunk_id,
+)
+from .document_loader import (
+    DocumentSection,
+    PolicyDocument,
+    discover_policy_files,
+    extract_sections,
+    load_markdown_document,
+    load_policy_documents,
+)
+from .embedding_service import (
+    GeminiEmbeddingService,
+    format_document_input,
+    format_query_input,
+    validate_embedding,
+)
+from .ingestion import ingest_policy_documents
+from .pipeline import RAGPolicyService, RAGQueryResult, RAG_SOURCE_LABEL
+from .retriever import PgVectorRetriever, RetrievedChunk, retrieve_policy_chunks
+from .settings import (
+    DEFAULT_EMBEDDING_DIMENSIONS,
+    DEFAULT_SIMILARITY_THRESHOLD,
+    DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_TOP_K,
+    RAGConfigurationError,
+    RAGDatabaseError,
+    RAGError,
+    RAGProviderError,
+    RAGSettings,
+    redact_secrets,
+)
+from .vector_store import (
+    COUNT_POLICY_CHUNKS_SQL,
+    UPSERT_POLICY_CHUNK_SQL,
+    IngestionResult,
+    count_policy_chunks,
+    format_pgvector_literal,
+    ingest_and_store_policies,
+    upsert_policy_chunks,
+)
+
+__all__ = [
+    "ABSTAIN_MESSAGE",
+    "ACTION_REFUSAL_MESSAGE",
+    "COUNT_POLICY_CHUNKS_SQL",
+    "CitationDetail",
+    "DEFAULT_CHUNK_OVERLAP",
+    "DEFAULT_CHUNK_SIZE",
+    "DEFAULT_EMBEDDING_DIMENSIONS",
+    "DEFAULT_SIMILARITY_THRESHOLD",
+    "DEFAULT_TIMEOUT_SECONDS",
+    "DEFAULT_TOP_K",
+    "DocumentSection",
+    "GeminiAnswerGenerator",
+    "GeminiEmbeddingService",
+    "GeneratedAnswer",
+    "IngestionResult",
+    "PgVectorRetriever",
+    "PolicyDocument",
+    "RAGConfigurationError",
+    "RAGDatabaseError",
+    "RAGError",
+    "RAGPolicyService",
+    "RAGProviderError",
+    "RAGQueryResult",
+    "RAGSettings",
+    "RAG_SOURCE_LABEL",
+    "RetrievedChunk",
+    "UPSERT_POLICY_CHUNK_SQL",
+    "build_grounded_prompt",
+    "chunk_document",
+    "chunk_text",
+    "count_policy_chunks",
+    "discover_policy_files",
+    "extract_sections",
+    "format_citation",
+    "format_document_input",
+    "format_pgvector_literal",
+    "format_query_input",
+    "ingest_and_store_policies",
+    "ingest_policy_documents",
+    "is_action_or_override_request",
+    "load_markdown_document",
+    "load_policy_documents",
+    "make_chunk_id",
+    "redact_secrets",
+    "retrieve_policy_chunks",
+    "upsert_policy_chunks",
+    "validate_embedding",
+]
