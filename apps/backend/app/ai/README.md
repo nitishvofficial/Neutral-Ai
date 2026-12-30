@@ -8,11 +8,11 @@ Deterministic supplier quotation comparison for the AI-Powered Enterprise Procur
 
 ## Owned Files
 
-- `demo/apps/backend/app/ai/__init__.py` — re-exports `compare_supplier_quotes` and `load_supplier_quotes`
-- `demo/apps/backend/app/ai/supplier_analysis.py` — validation, deterministic arithmetic, tie-aware highlights, and trade-off explanation
-- `demo/apps/backend/app/ai/tests/test_supplier_analysis.py` — `unittest` suite covering the demo dataset, ties, precision, and validation errors
-- `demo/data/quotations/supplier_quotes.json` — illustrative demo quotations (80 laptops, 3 suppliers, INR)
-- `demo/data/policies/` — illustrative demonstration procurement policies (not real SAP or company policies)
+- `apps/backend/app/ai/__init__.py` — re-exports `compare_supplier_quotes` and `load_supplier_quotes`
+- `apps/backend/app/ai/supplier_analysis.py` — validation, deterministic arithmetic, tie-aware highlights, and trade-off explanation
+- `apps/backend/app/ai/tests/test_supplier_analysis.py` — `unittest` suite covering the demo dataset, ties, precision, and validation errors
+- `data/quotations/supplier_quotes.json` — illustrative demo quotations (80 laptops, 3 suppliers, INR)
+- `data/policies/` — illustrative demonstration procurement policies (not real SAP or company policies)
 
 ## Public Function Signatures
 
@@ -71,7 +71,7 @@ All arithmetic runs on `Decimal` values:
 
 ## Output Format (Verified Demo Output)
 
-Running `compare_supplier_quotes` on `demo/data/quotations/supplier_quotes.json` (`quantity = 80`) produces:
+Running `compare_supplier_quotes` on `data/quotations/supplier_quotes.json` (`quantity = 80`) produces:
 
 ```json
 {
@@ -220,7 +220,7 @@ Running `compare_supplier_quotes` on `demo/data/quotations/supplier_quotes.json`
 
 ## Integration Guide for Member 2 (Backend API)
 
-Member 2 can call this module directly from `demo/apps/backend/` without adding any packages:
+Member 2 can call this module directly from `apps/backend/` without adding any packages:
 
 ```python
 from app.ai import compare_supplier_quotes, load_supplier_quotes
@@ -244,14 +244,14 @@ Catch `ValueError` in the API layer and map it to HTTP `400` / `422` with the me
 
 ## Running Tests
 
-From `demo/apps/backend/` in Windows PowerShell:
+From `apps/backend/` in Windows PowerShell:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 python -m unittest discover -s app/ai/tests -v
 ```
 
-To inspect the demo comparison JSON from `demo/apps/backend/`:
+To inspect the demo comparison JSON from `apps/backend/`:
 
 ```powershell
 python -c "import json; from app.ai import compare_supplier_quotes, load_supplier_quotes; qty, quotes = load_supplier_quotes('../../data/quotations/supplier_quotes.json'); print(json.dumps(compare_supplier_quotes(qty, quotes), indent=2))"
