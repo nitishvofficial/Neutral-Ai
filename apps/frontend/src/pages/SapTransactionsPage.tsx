@@ -1,632 +1,344 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle,
-  Building2,
-  Calendar,
+  AlertCircle,
   CheckCircle2,
-  Clock,
   Database,
-  Eye,
-  FileText,
   Info,
-  Package,
   RefreshCw,
-  Scale,
-  Search,
-  Warehouse,
-  X,
-  XCircle,
+  ShieldCheck,
 } from 'lucide-react'
 import {
-  ActivityTimeline,
   Badge,
   Button,
   Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   EmptyState,
   Input,
-  Modal,
   PageHeader,
   Select,
-  StatCard,
-  Table,
   Toast,
-  type TableColumn,
 } from '../components/common'
-import { cn } from '../components/common/cn'
-import {
-  formatInr,
-  SAP_STATUS_BADGE_VARIANT,
-  SAP_STATUS_FILTER_OPTIONS,
-  SAP_TRANSACTIONS,
-} from '../data'
-import { useSupplierSelection } from '../hooks'
-import type { SapTransaction, SapTransactionStatus } from '../types'
-
-function formatTimeNow(): string {
-  return new Date().toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  })
-}
+import { useAuth, useSupplierSelection } from '../hooks'
+import { procurementApi } from '../services'
+import type {
+  ApiErrorShape,
+  BackendProcurementRequest,
+  ERPTransactionResponse,
+  PurchaseRequisitionResponse,
+  SelectOption,
+} from '../types'
 
 export function SapTransactionsPage() {
-  const navigate = useNavigate()
+  const { token } = useAuth()
   const { selection } = useSupplierSelection()
 
-  const [searchQuery, setSearchQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<
-    'all' | SapTransactionStatus
-  >('all')
-  const [selectedTx, setSelectedTx] = useState<SapTransaction | null>(null)
+  const [requests, setRequests] = useState<BackendProcurementRequest[]>([])
+  const [selectedRequestId, setSelectedRequestId] = useState('')
+  const [supplierId, setSupplierId] = useState(
+    selection?.supplier.id ?? 'SUP-02',
+  )
+  const [simulateFailure, setSimulateFailure] = useState(false)
 
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [lastRefreshed, setLastRefreshed] = useState('10:15:00 AM')
-  const [refreshToastVisible, setRefreshToastVisible] = useState(false)
-  const refreshTimerRef = useRef<number | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [isCreating, setIsCreating] = useState(false)
+  const [isVerifying, setIsVerifying] = useState(false)
+  const [apiError, setApiError] = useState<string | null>(null)
+  const [prResult, setPrResult] = useState<PurchaseRequisitionResponse | null>(
+    null,
+  )
+  const [verifiedTx, setVerifiedTx] = useState<ERPTransactionResponse | null>(
+    null,
+  )
 
-  useEffect(() => {
-    return () => {
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current)
-      }
+  const loadRequests = useCallback(async () => {
+    setIsLoading(true)
+    setApiError(null)
+    try {
+      const list = await procurementApi.listRequests()
+      setRequests(list)
+      setSelectedRequestId((prev) =>
+        prev && list.some((r) => r.id === prev) ? prev : (list[0]?.id ?? ''),
+      )
+    } catch (err) {
+      const apiErr = err as ApiErrorShape
+      setApiError(apiErr.message || 'Failed to load procurement requests.')
+    } finally {
+      setIsLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    if (!refreshToastVisible) return
-    const timer = window.setTimeout(() => setRefreshToastVisible(false), 5000)
-    return () => window.clearTimeout(timer)
-  }, [refreshToastVisible])
-
-  const handleRefresh = () => {
-    if (isRefreshing) return
-    setIsRefreshing(true)
-    refreshTimerRef.current = window.setTimeout(() => {
-      setIsRefreshing(false)
-      setLastRefreshed(formatTimeNow())
-      setRefreshToastVisible(true)
-      refreshTimerRef.current = null
-    }, 600)
-  }
-
-  // Hydrate PR-2026-0148 with the live supplier selected on Supplier Comparison
-  const hydratedTransactions = useMemo(() => {
-    return SAP_TRANSACTIONS.map((tx) => {
-      if (tx.usesSharedSupplier && selection) {
-        return {
-          ...tx,
-          quantity: selection.quantity,
-          supplierCode: selection.supplier.code,
-          supplierName: selection.supplier.name,
-          totalAmountInr: selection.supplier.totalPrice,
-        }
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadRequests()
       }
-      return tx
     })
-  }, [selection])
+    return () => {
+      cancelled = true
+    }
+  }, [token, loadRequests])
 
-  const summary = useMemo(() => {
-    return hydratedTransactions.reduce(
-      (acc, tx) => {
-        acc.total += 1
-        if (tx.status === 'Success') acc.success += 1
-        if (tx.status === 'Pending') acc.pending += 1
-        if (tx.status === 'Failed') acc.failed += 1
-        return acc
-      },
-      { total: 0, success: 0, pending: 0, failed: 0 },
-    )
-  }, [hydratedTransactions])
+  const activeRequest = useMemo(
+    () => requests.find((r) => r.id === selectedRequestId) ?? requests[0] ?? null,
+    [requests, selectedRequestId],
+  )
 
-  const filteredTransactions = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase()
+  const requestOptions: ReadonlyArray<SelectOption> = useMemo(
+    () =>
+      requests.map((r) => ({
+        label: `${r.id.slice(0, 8)} · ${r.item_name} (${r.status})`,
+        value: r.id,
+      })),
+    [requests],
+  )
 
-    return hydratedTransactions.filter((tx) => {
-      if (statusFilter !== 'all' && tx.status !== statusFilter) return false
-      if (!query) return true
+  const handleCreatePR = async () => {
+    if (!activeRequest) return
+    setIsCreating(true)
+    setApiError(null)
+    setVerifiedTx(null)
 
-      return (
-        tx.prNumber.toLowerCase().includes(query) ||
-        tx.requestId.toLowerCase().includes(query) ||
-        tx.materialName.toLowerCase().includes(query) ||
-        tx.supplierCode.toLowerCase().includes(query) ||
-        tx.supplierName.toLowerCase().includes(query) ||
-        tx.plantName.toLowerCase().includes(query) ||
-        tx.costCenter.toLowerCase().includes(query)
+    try {
+      const res = await procurementApi.createPurchaseRequisition(
+        {
+          request_id: activeRequest.id,
+          supplier_id: supplierId.trim() || 'SUP-02',
+          simulate_failure: simulateFailure,
+        },
+        activeRequest.id,
       )
-    })
-  }, [hydratedTransactions, searchQuery, statusFilter])
-
-  const hasActiveFilters = Boolean(searchQuery.trim()) || statusFilter !== 'all'
-
-  const handleResetFilters = () => {
-    setSearchQuery('')
-    setStatusFilter('all')
+      setPrResult(res)
+      await loadRequests()
+    } catch (err) {
+      const apiErr = err as ApiErrorShape
+      setPrResult(null)
+      setApiError(
+        apiErr.message || 'Failed to create simulated SAP purchase requisition.',
+      )
+    } finally {
+      setIsCreating(false)
+    }
   }
 
-  const columns: ReadonlyArray<TableColumn<SapTransaction>> = [
-    {
-      key: 'prNumber',
-      header: 'PR Number',
-      cellClassName: 'whitespace-nowrap',
-      render: (row) => (
-        <span className="font-mono text-xs font-semibold text-navy-800">
-          {row.prNumber}
-        </span>
-      ),
-    },
-    {
-      key: 'requestId',
-      header: 'Request ID',
-      cellClassName: 'whitespace-nowrap',
-      render: (row) => (
-        <span className="font-mono text-xs text-ink-secondary">
-          {row.requestId}
-        </span>
-      ),
-    },
-    {
-      key: 'materialName',
-      header: 'Material Name',
-      render: (row) => (
-        <div className="min-w-[190px] space-y-0.5">
-          <p className="font-medium text-ink-primary">{row.materialName}</p>
-          <p className="text-xs text-ink-muted">
-            {row.plantCode} · {row.costCenter}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'quantity',
-      header: 'Quantity',
-      align: 'right',
-      cellClassName: 'whitespace-nowrap tabular-nums',
-      render: (row) => (
-        <span>
-          <span className="font-medium text-ink-primary">{row.quantity}</span>{' '}
-          <span className="text-xs text-ink-muted">{row.unit}</span>
-        </span>
-      ),
-    },
-    {
-      key: 'supplier',
-      header: 'Supplier',
-      render: (row) => (
-        <div className="min-w-[160px]">
-          <p className="text-xs font-semibold text-ink-primary">
-            {row.supplierCode}
-          </p>
-          <p className="truncate text-[11px] text-ink-muted">
-            {row.supplierName}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'totalAmountInr',
-      header: 'Total Amount',
-      align: 'right',
-      cellClassName: 'whitespace-nowrap tabular-nums font-semibold text-ink-primary',
-      render: (row) => formatInr(row.totalAmountInr),
-    },
-    {
-      key: 'transactionDate',
-      header: 'Transaction Date',
-      cellClassName: 'whitespace-nowrap text-ink-muted tabular-nums',
-      accessor: 'transactionDate',
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      cellClassName: 'whitespace-nowrap',
-      render: (row) => (
-        <Badge variant={SAP_STATUS_BADGE_VARIANT[row.status]} size="sm" dot>
-          {row.status}
-        </Badge>
-      ),
-    },
-    {
-      key: 'action',
-      header: 'Action',
-      align: 'right',
-      cellClassName: 'whitespace-nowrap',
-      render: (row) => (
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<Eye className="h-3.5 w-3.5" />}
-          onClick={(event) => {
-            event.stopPropagation()
-            setSelectedTx(row)
-          }}
-        >
-          View
-        </Button>
-      ),
-    },
-  ]
+  const handleVerifyTx = async (transactionId: string) => {
+    setIsVerifying(true)
+    setApiError(null)
+    try {
+      const res = await procurementApi.verifyErpTransaction(transactionId)
+      setVerifiedTx(res)
+    } catch (err) {
+      const apiErr = err as ApiErrorShape
+      setApiError(apiErr.message || 'Unable to verify ERP transaction.')
+    } finally {
+      setIsVerifying(false)
+    }
+  }
+
+  const effectiveTxId =
+    prResult?.transaction_id ?? activeRequest?.erp_transaction_id ?? null
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <PageHeader
         eyebrow="Governance & ERP"
-        title="SAP Transactions"
-        description="Simulated ERP purchase requisition sync logs, posting statuses, and document references for frontend demonstration."
+        title="Purchase Requisition (Simulated SAP)"
+        description="Issue and verify simulated SAP purchase requisitions via POST /api/v1/erp/purchase-requisition after both Finance and Management approvals."
         divider={false}
         badge={
           <Badge variant="warning" size="sm">
-            Mock SAP Integration · Demo
+            Mock SAP Adapter · Simulated
           </Badge>
         }
         actions={
-          <>
-            <Badge variant="neutral" size="sm" className="hidden sm:inline-flex">
-              <Clock className="h-3 w-3 text-ink-subtle" aria-hidden="true" />
-              Checked {lastRefreshed}
-            </Badge>
-            <Button
-              variant="secondary"
-              size="md"
-              leftIcon={
-                <RefreshCw
-                  className={`h-4 w-4 ${isRefreshing ? 'animate-spin' : ''}`}
-                />
-              }
-              isLoading={isRefreshing}
-              loadingText="Refreshing..."
-              onClick={handleRefresh}
-            >
-              Refresh
-            </Button>
-          </>
+          <Button
+            variant="secondary"
+            size="md"
+            leftIcon={
+              <RefreshCw
+                className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
+              />
+            }
+            onClick={() => void loadRequests()}
+          >
+            Refresh
+          </Button>
         }
       />
 
-      {/* Mock SAP Disclaimer */}
-      <div
-        role="note"
-        className="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-info-200 bg-info-50/70 px-4 py-3 text-xs text-info-800"
-      >
+      <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-info-200 bg-info-50/70 px-4 py-3 text-xs text-info-800">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-info-700" />
-        <p className="leading-relaxed">
-          <span className="font-semibold">Simulated Mock SAP View:</span> All
-          purchase requisition numbers, sync states, and error codes shown below
-          are illustrative frontend records. No live SAP system or backend ERP
-          integration is connected.
+        <p>
+          <span className="font-semibold">Simulated SAP Integration:</span>{' '}
+          Transactions are processed by the backend&apos;s{' '}
+          <code className="font-mono">MockERPAdapter</code>. Success is
+          displayed only after backend confirmation.
         </p>
       </div>
 
-      {/* Refresh toast */}
-      {refreshToastVisible && (
+      {prResult && (
         <Toast
-          variant="info"
-          title="Mock SAP transaction log refreshed"
-          description={`Simulated ERP snapshot updated at ${lastRefreshed}. No live SAP connection is active.`}
-          onDismiss={() => setRefreshToastVisible(false)}
+          variant="success"
+          title={`Simulated SAP PR ${prResult.transaction_id} ${prResult.idempotent_replay ? '(Idempotent Replay)' : 'Created'}`}
+          description={`Status: ${prResult.status} · Shortage quantity: ${prResult.shortage_quantity}`}
+          onDismiss={() => setPrResult(null)}
         />
       )}
 
-      {/* Transaction Summary Cards */}
-      <section aria-label="SAP transaction summary metrics">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            title="Total Transactions"
-            value={summary.total}
-            variant="navy"
-            caption="Simulated PR records"
-            icon={<Database className="h-5 w-5" />}
-          />
-          <StatCard
-            title="Successful Transactions"
-            value={summary.success}
-            variant="success"
-            caption="Mock ERP postings confirmed"
-            icon={<CheckCircle2 className="h-5 w-5" />}
-          />
-          <StatCard
-            title="Pending Transactions"
-            value={summary.pending}
-            variant="warning"
-            caption="Awaiting workflow release"
-            icon={<Clock className="h-5 w-5" />}
-          />
-          <StatCard
-            title="Failed Transactions"
-            value={summary.failed}
-            variant="danger"
-            caption="Simulated validation error"
-            icon={<XCircle className="h-5 w-5" />}
-          />
+      {apiError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-danger-200 bg-danger-50 px-4 py-3 text-xs text-danger-800"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-700" />
+          <span>{apiError}</span>
         </div>
-      </section>
+      )}
 
-      {/* Transactions Table */}
-      <section aria-label="SAP transactions table">
-        <Card padding="none" className="overflow-hidden">
-          <div className="flex flex-col gap-3 border-b border-border-subtle px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-            <div className="w-full sm:max-w-sm">
-              <Input
-                type="search"
-                inputSize="sm"
-                placeholder="Search PR #, Request ID, material, supplier..."
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                leftIcon={<Search className="h-4 w-4" />}
-                aria-label="Search SAP transactions"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Select
-                aria-label="Filter transactions by status"
-                selectSize="sm"
-                options={SAP_STATUS_FILTER_OPTIONS}
-                value={statusFilter}
-                onChange={(event) =>
-                  setStatusFilter(
-                    event.target.value as 'all' | SapTransactionStatus,
-                  )
-                }
-                containerClassName="w-40"
-              />
-              {hasActiveFilters && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leftIcon={<X className="h-3.5 w-3.5" />}
-                  onClick={handleResetFilters}
-                >
-                  Clear
-                </Button>
-              )}
-            </div>
-          </div>
-
-          <Table
-            columns={columns}
-            data={filteredTransactions}
-            getRowKey={(row) => row.id}
-            isLoading={isRefreshing}
-            loadingMessage="Refreshing simulated SAP logs..."
-            caption="Mock SAP purchase requisition transactions"
-            onRowClick={(row) => setSelectedTx(row)}
-            className="rounded-none border-0 shadow-none"
-            emptyState={
-              <EmptyState
-                bordered={false}
-                compact
-                title="No matching transactions"
-                description="Try modifying your search query or clearing the status filter."
-                action={
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleResetFilters}
-                  >
-                    Clear filters
-                  </Button>
-                }
-              />
-            }
+      {!activeRequest ? (
+        <Card padding="md">
+          <EmptyState
+            bordered={false}
+            title="No procurement requests found"
+            description="Create and approve a procurement request before issuing a simulated SAP purchase requisition."
           />
-
-          <div className="flex items-center justify-between border-t border-border-subtle bg-surface-subtle/60 px-5 py-2.5 text-xs text-ink-muted">
-            <span>
-              Showing{' '}
-              <span className="font-semibold text-ink-primary tabular-nums">
-                {filteredTransactions.length}
-              </span>{' '}
-              of{' '}
-              <span className="font-semibold text-ink-primary tabular-nums">
-                {hydratedTransactions.length}
-              </span>{' '}
-              transactions
-            </span>
-            <span className="hidden sm:inline">
-              Click any row to inspect purchase requisition details
-            </span>
-          </div>
         </Card>
-      </section>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <Card padding="md" className="space-y-4 lg:col-span-7">
+            <CardHeader border>
+              <CardTitle>Create Simulated SAP Purchase Requisition</CardTitle>
+              <CardDescription>
+                Requires both Finance and Management approvals to be{' '}
+                <code className="font-mono">APPROVED</code>.
+              </CardDescription>
+            </CardHeader>
 
-      {/* Transaction Details Modal */}
-      <Modal
-        isOpen={Boolean(selectedTx)}
-        onClose={() => setSelectedTx(null)}
-        size="lg"
-        title={selectedTx?.prNumber}
-        description={
-          selectedTx
-            ? `${selectedTx.requestId} · ${selectedTx.materialName}`
-            : undefined
-        }
-        footer={
-          selectedTx && (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="space-y-4">
+              <Select
+                label="Procurement Request"
+                options={requestOptions}
+                value={activeRequest.id}
+                onChange={(e) => {
+                  setSelectedRequestId(e.target.value)
+                  setPrResult(null)
+                  setVerifiedTx(null)
+                  setApiError(null)
+                }}
+              />
+
+              <Input
+                label="Selected Supplier ID"
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+                helperText={
+                  selection
+                    ? `Synced from Supplier Comparison: ${selection.supplier.name}`
+                    : 'Enter supplier ID (e.g. SUP-02 or SUP-DELL-01)'
+                }
+              />
+
+              <label className="flex items-center gap-2 text-xs text-ink-secondary">
+                <input
+                  type="checkbox"
+                  checked={simulateFailure}
+                  onChange={(e) => setSimulateFailure(e.target.checked)}
+                />
+                Simulate ERP failure (tests 502 Bad Gateway handling)
+              </label>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-4">
+                <Button
+                  variant="primary"
+                  isLoading={isCreating}
+                  loadingText="Posting to Mock SAP..."
+                  leftIcon={<Database className="h-4 w-4" />}
+                  onClick={() => void handleCreatePR()}
+                >
+                  Create Purchase Requisition
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <Card padding="md" className="space-y-4 lg:col-span-5">
+            <CardHeader border>
+              <CardTitle>Approval &amp; ERP Status</CardTitle>
+              <CardDescription>
+                Live state for request {activeRequest.id.slice(0, 8)}
+              </CardDescription>
+            </CardHeader>
+
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Request Status</span>
+                <Badge variant="navy" size="sm" dot>
+                  {activeRequest.status}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Finance Approval</span>
+                <Badge
+                  variant={
+                    activeRequest.approvals?.finance?.decision === 'APPROVED'
+                      ? 'success'
+                      : 'warning'
+                  }
+                  size="sm"
+                >
+                  {activeRequest.approvals?.finance?.decision ?? 'PENDING'}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Management Approval</span>
+                <Badge
+                  variant={
+                    activeRequest.approvals?.management?.decision === 'APPROVED'
+                      ? 'success'
+                      : 'warning'
+                  }
+                  size="sm"
+                >
+                  {activeRequest.approvals?.management?.decision ?? 'PENDING'}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-ink-muted">Shortage Quantity</span>
+                <span className="font-semibold tabular-nums">
+                  {activeRequest.shortage_quantity} units
+                </span>
+              </div>
+            </div>
+
+            {effectiveTxId && (
+              <div className="space-y-3 rounded-[var(--radius-control)] border border-success-200 bg-success-50 p-3.5 text-xs text-success-800">
+                <div className="flex items-center gap-2 font-semibold">
+                  <CheckCircle2 className="h-4 w-4 text-success-700" />
+                  Simulated SAP Reference
+                </div>
+                <p className="font-mono text-sm font-bold">{effectiveTxId}</p>
                 <Button
                   variant="secondary"
                   size="sm"
-                  leftIcon={<FileText className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    setSelectedTx(null)
-                    navigate('/procurement-requests')
-                  }}
+                  isLoading={isVerifying}
+                  leftIcon={<ShieldCheck className="h-3.5 w-3.5" />}
+                  onClick={() => void handleVerifyTx(effectiveTxId)}
                 >
-                  Procurement Requests
+                  Verify Transaction
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  leftIcon={<Scale className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    setSelectedTx(null)
-                    navigate('/approval-workflow')
-                  }}
-                >
-                  Approval Workflow
-                </Button>
+                {verifiedTx && (
+                  <p className="text-[11px] font-medium">
+                    Verified via {verifiedTx.erp_system}:{' '}
+                    <span className="font-bold">{verifiedTx.status}</span>
+                  </p>
+                )}
               </div>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setSelectedTx(null)}
-              >
-                Close
-              </Button>
-            </div>
-          )
-        }
-      >
-        {selectedTx && (
-          <div className="space-y-5">
-            {/* Status header bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-subtle px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
-                <span>Sync Status:</span>
-                <Badge
-                  variant={SAP_STATUS_BADGE_VARIANT[selectedTx.status]}
-                  size="sm"
-                  dot
-                >
-                  {selectedTx.status}
-                </Badge>
-                <Badge variant="neutral" size="sm">
-                  Mock SAP
-                </Badge>
-              </div>
-              <span className="tabular-nums text-xs text-ink-muted">
-                {selectedTx.transactionDate}
-              </span>
-            </div>
-
-            {/* Simulated ERP response banner */}
-            <div
-              className={cn(
-                'flex items-start gap-2.5 rounded-[var(--radius-control)] border px-3.5 py-3 text-xs',
-                selectedTx.status === 'Success'
-                  ? 'border-success-200 bg-success-50 text-success-800'
-                  : selectedTx.status === 'Failed'
-                    ? 'border-danger-200 bg-danger-50 text-danger-800'
-                    : 'border-warning-200 bg-warning-50 text-warning-800',
-              )}
-            >
-              {selectedTx.status === 'Success' ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              ) : selectedTx.status === 'Failed' ? (
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              ) : (
-                <Clock className="mt-0.5 h-4 w-4 shrink-0" />
-              )}
-              <p className="leading-relaxed">{selectedTx.erpMessage}</p>
-            </div>
-
-            {/* Purchase Requisition Information Grid */}
-            <div className="space-y-2.5">
-              <h3 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                Purchase Requisition Details
-              </h3>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <Database className="h-3.5 w-3.5 text-ink-subtle" />
-                    PR Number
-                  </div>
-                  <p className="mt-1 font-mono text-sm font-semibold text-navy-800">
-                    {selectedTx.prNumber}
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <FileText className="h-3.5 w-3.5 text-ink-subtle" />
-                    Document Type
-                  </div>
-                  <p className="mt-1 text-sm font-medium text-ink-primary">
-                    {selectedTx.documentType}
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <Package className="h-3.5 w-3.5 text-ink-subtle" />
-                    Quantity
-                  </div>
-                  <p className="mt-1 tabular-nums text-sm font-semibold text-ink-primary">
-                    {selectedTx.quantity} {selectedTx.unit}
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <Building2 className="h-3.5 w-3.5 text-ink-subtle" />
-                    Company / Cost Center
-                  </div>
-                  <p className="mt-1 font-mono text-sm font-medium text-ink-primary">
-                    {selectedTx.companyCode} · {selectedTx.costCenter}
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <Warehouse className="h-3.5 w-3.5 text-ink-subtle" />
-                    Plant / Storage Loc.
-                  </div>
-                  <p className="mt-1 text-sm font-medium text-ink-primary">
-                    {selectedTx.plantCode} · {selectedTx.storageLocation}
-                  </p>
-                  <p className="text-[11px] text-ink-muted">
-                    {selectedTx.plantName}
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-                    <Calendar className="h-3.5 w-3.5 text-ink-subtle" />
-                    Total Amount
-                  </div>
-                  <p className="mt-1 tabular-nums text-base font-bold text-navy-900">
-                    {formatInr(selectedTx.totalAmountInr)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-[var(--radius-control)] border border-border-subtle bg-surface-subtle/50 p-3 text-xs">
-                  <span className="text-ink-muted">Supplier</span>
-                  <p className="mt-0.5 font-semibold text-ink-primary">
-                    {selectedTx.supplierCode} · {selectedTx.supplierName}
-                  </p>
-                </div>
-                <div className="rounded-[var(--radius-control)] border border-border-subtle bg-surface-subtle/50 p-3 text-xs">
-                  <span className="text-ink-muted">
-                    Purchasing Group / Material ID
-                  </span>
-                  <p className="mt-0.5 font-medium text-ink-primary">
-                    {selectedTx.purchasingGroup} ·{' '}
-                    <span className="font-mono text-navy-800">
-                      {selectedTx.materialId}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Transaction Timeline */}
-            <div className="space-y-3 border-t border-border-subtle pt-4">
-              <h3 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                Transaction Timeline
-              </h3>
-              <ActivityTimeline items={selectedTx.timeline} />
-            </div>
-          </div>
-        )}
-      </Modal>
+            )}
+          </Card>
+        </div>
+      )}
     </div>
   )
 }

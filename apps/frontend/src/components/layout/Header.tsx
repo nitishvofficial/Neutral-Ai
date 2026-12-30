@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Bell, ChevronRight, Menu } from 'lucide-react'
+import { Bell, ChevronRight, Menu, Shield } from 'lucide-react'
 import { getNavItemByPath } from '../../data/navigation'
+import { DEV_ROLE_PRESETS, useAuth } from '../../hooks'
+import type { UserRole } from '../../types/api'
 import { Badge } from '../common/Badge'
 import { cn } from '../common/cn'
 import type { SidebarUser } from './Sidebar'
@@ -13,6 +15,7 @@ export interface HeaderProps {
 
 export function Header({ onOpenMobileMenu, user }: HeaderProps) {
   const { pathname } = useLocation()
+  const { user: authUser, backendOnline, switchDevRole } = useAuth()
   const activeItem = getNavItemByPath(pathname)
   const isHome = activeItem.path === '/'
 
@@ -99,8 +102,31 @@ export function Header({ onOpenMobileMenu, user }: HeaderProps) {
         </nav>
       </div>
 
-      {/* Right: notifications + user chip */}
+      {/* Right: role switcher + backend status + notifications + user chip */}
       <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="hidden items-center gap-1.5 md:flex">
+          <Badge variant={backendOnline ? 'success' : 'danger'} size="sm" dot>
+            {backendOnline ? 'API Connected' : 'API Offline'}
+          </Badge>
+          <div className="flex items-center gap-1 rounded-[var(--radius-control)] border border-border bg-surface-subtle px-2 py-1">
+            <Shield className="h-3.5 w-3.5 text-navy-700" aria-hidden="true" />
+            <select
+              aria-label="Switch active dev role"
+              value={(authUser?.role as UserRole) ?? 'employee'}
+              onChange={(event) =>
+                switchDevRole(event.target.value as UserRole)
+              }
+              className="bg-transparent text-xs font-medium text-ink-primary focus:outline-none"
+            >
+              {DEV_ROLE_PRESETS.map((preset) => (
+                <option key={preset.role} value={preset.role}>
+                  Role: {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         {/* Notifications dropdown */}
         <div ref={popoverRef} className="relative">
           <button

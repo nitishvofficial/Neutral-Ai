@@ -1,19 +1,13 @@
-import { useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle,
-  Building2,
+  AlertCircle,
   Calendar,
-  CheckCircle2,
   Eye,
-  FileText,
-  Globe,
-  Layers,
+  RefreshCw,
   Search,
   ShieldCheck,
   User,
   X,
-  XCircle,
 } from 'lucide-react'
 import {
   Badge,
@@ -28,139 +22,153 @@ import {
   Table,
   type TableColumn,
 } from '../components/common'
-import {
-  AUDIT_ACTION_BADGE_VARIANT,
-  AUDIT_ACTION_FILTER_OPTIONS,
-  AUDIT_DATE_FILTER_OPTIONS,
-  AUDIT_LOG_EVENTS,
-  AUDIT_STATUS_BADGE_VARIANT,
-  AUDIT_STATUS_FILTER_OPTIONS,
-} from '../data'
+import { useAuth } from '../hooks'
+import { procurementApi } from '../services'
 import type {
-  AuditActionCategory,
-  AuditEventStatus,
-  AuditLogEvent,
+  ApiErrorShape,
+  BackendAuditEvent,
+  SelectOption,
+  StatusVariant,
 } from '../types'
 
+const ACTION_BADGE_MAP: Record<string, StatusVariant> = {
+  REQUEST_CREATED: 'navy',
+  AI_POLICY_QUERIED: 'info',
+  QUOTES_COMPARED: 'info',
+  FINANCE_APPROVED: 'success',
+  MANAGEMENT_APPROVED: 'success',
+  FINANCE_REJECTED: 'danger',
+  MANAGEMENT_REJECTED: 'danger',
+  ERP_PR_CREATED: 'success',
+  ERP_PR_FAILED: 'danger',
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  })
+}
+
 export function AuditLogsPage() {
-  const navigate = useNavigate()
+  const { user, token } = useAuth()
+
+  const [events, setEvents] = useState<BackendAuditEvent[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [dateFilter, setDateFilter] = useState('all')
-  const [actionFilter, setActionFilter] = useState<'all' | AuditActionCategory>(
-    'all',
+  const [actionFilter, setActionFilter] = useState('all')
+  const [selectedEvent, setSelectedEvent] = useState<BackendAuditEvent | null>(
+    null,
   )
-  const [statusFilter, setStatusFilter] = useState<'all' | AuditEventStatus>(
-    'all',
-  )
-  const [selectedEvent, setSelectedEvent] = useState<AuditLogEvent | null>(null)
 
-  const summary = useMemo(() => {
-    return AUDIT_LOG_EVENTS.reduce(
-      (acc, evt) => {
-        acc.total += 1
-        if (evt.status === 'Success') acc.success += 1
-        if (evt.status === 'Warning') acc.warning += 1
-        if (evt.status === 'Failed') acc.failed += 1
-        return acc
-      },
-      { total: 0, success: 0, warning: 0, failed: 0 },
-    )
+  const fetchAuditEvents = useCallback(async () => {
+    setIsLoading(true)
+    setError(null)
+    try {
+      const data = await procurementApi.listAuditEvents()
+      setEvents(data)
+    } catch (err) {
+      const apiErr = err as ApiErrorShape
+      setEvents([])
+      setError(
+        apiErr.message ||
+          'Unable to load audit trail. Requires finance, management, or admin role.',
+      )
+    } finally {
+      setIsLoading(false)
+    }
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        void fetchAuditEvents()
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [token, fetchAuditEvents])
+
+  const actionOptions: ReadonlyArray<SelectOption> = useMemo(() => {
+    const unique = Array.from(new Set(events.map((e) => e.action)))
+    return [
+      { label: 'All actions', value: 'all' },
+      ...unique.map((a) => ({ label: a, value: a })),
+    ]
+  }, [events])
 
   const filteredEvents = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
-
-    return AUDIT_LOG_EVENTS.filter((evt) => {
-      if (dateFilter !== 'all' && evt.date !== dateFilter) return false
+    return events.filter((evt) => {
       if (actionFilter !== 'all' && evt.action !== actionFilter) return false
-      if (statusFilter !== 'all' && evt.status !== statusFilter) return false
       if (!query) return true
-
       return (
         evt.id.toLowerCase().includes(query) ||
-        evt.user.toLowerCase().includes(query) ||
+        evt.actor_id.toLowerCase().includes(query) ||
         evt.action.toLowerCase().includes(query) ||
-        evt.actionSummary.toLowerCase().includes(query) ||
-        evt.relatedRequest.toLowerCase().includes(query) ||
-        evt.department.toLowerCase().includes(query)
+        evt.entity_id.toLowerCase().includes(query) ||
+        JSON.stringify(evt.details).toLowerCase().includes(query)
       )
     })
-  }, [searchQuery, dateFilter, actionFilter, statusFilter])
+  }, [events, searchQuery, actionFilter])
 
-  const hasActiveFilters =
-    Boolean(searchQuery.trim()) ||
-    dateFilter !== 'all' ||
-    actionFilter !== 'all' ||
-    statusFilter !== 'all'
-
-  const handleResetFilters = () => {
-    setSearchQuery('')
-    setDateFilter('all')
-    setActionFilter('all')
-    setStatusFilter('all')
-  }
-
-  const columns: ReadonlyArray<TableColumn<AuditLogEvent>> = [
+  const columns: ReadonlyArray<TableColumn<BackendAuditEvent>> = [
     {
       key: 'id',
       header: 'Event ID',
       cellClassName: 'whitespace-nowrap',
       render: (row) => (
         <span className="font-mono text-xs font-semibold text-navy-800">
-          {row.id}
+          {row.id.slice(0, 8)}
         </span>
       ),
     },
     {
-      key: 'user',
-      header: 'User',
-      render: (row) => (
-        <div className="min-w-[155px]">
-          <p className="text-sm font-medium text-ink-primary">{row.user}</p>
-          <p className="text-[11px] text-ink-muted">{row.userRole}</p>
-        </div>
-      ),
+      key: 'actor_id',
+      header: 'Actor',
+      cellClassName: 'whitespace-nowrap font-mono text-xs text-ink-secondary',
+      render: (row) => row.actor_id.slice(0, 12),
     },
     {
       key: 'action',
       header: 'Action',
+      cellClassName: 'whitespace-nowrap',
       render: (row) => (
-        <div className="min-w-[230px] space-y-1">
-          <Badge variant={AUDIT_ACTION_BADGE_VARIANT[row.action]} size="sm">
-            {row.action}
-          </Badge>
-          <p className="text-xs text-ink-secondary line-clamp-1">
-            {row.actionSummary}
-          </p>
-        </div>
+        <Badge
+          variant={ACTION_BADGE_MAP[row.action] ?? 'neutral'}
+          size="sm"
+          dot
+        >
+          {row.action}
+        </Badge>
       ),
     },
     {
-      key: 'relatedRequest',
-      header: 'Related Request',
+      key: 'entity_id',
+      header: 'Request / Entity Ref',
       cellClassName: 'whitespace-nowrap',
       render: (row) => (
-        <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-xs font-medium text-navy-800">
-          {row.relatedRequest}
+        <span className="rounded bg-surface-muted px-2 py-0.5 font-mono text-xs text-navy-800">
+          {row.entity_type}: {row.entity_id.slice(0, 14)}
         </span>
       ),
     },
     {
-      key: 'dateTimeDisplay',
-      header: 'Date & Time',
+      key: 'created_at',
+      header: 'Timestamp',
       cellClassName: 'whitespace-nowrap text-xs text-ink-muted tabular-nums',
-      accessor: 'dateTimeDisplay',
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      cellClassName: 'whitespace-nowrap',
-      render: (row) => (
-        <Badge variant={AUDIT_STATUS_BADGE_VARIANT[row.status]} size="sm" dot>
-          {row.status}
-        </Badge>
-      ),
+      render: (row) => formatDateTime(row.created_at),
     },
     {
       key: 'view',
@@ -172,8 +180,8 @@ export function AuditLogsPage() {
           variant="secondary"
           size="sm"
           leftIcon={<Eye className="h-3.5 w-3.5" />}
-          onClick={(event) => {
-            event.stopPropagation()
+          onClick={(e) => {
+            e.stopPropagation()
             setSelectedEvent(row)
           }}
         >
@@ -185,293 +193,175 @@ export function AuditLogsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
       <PageHeader
         eyebrow="Governance & ERP"
-        title="Audit Logs"
-        description="Chronological enterprise compliance trail recording requisitions, inventory checks, approvals, and simulated SAP sync events."
+        title="Audit Trail"
+        description="Immutable procurement, AI policy query, supplier comparison, approval, and ERP audit events from GET /api/v1/audit/events."
         divider={false}
         badge={
           <Badge variant="navy" size="sm">
-            Demo Compliance Trail
+            Role: {user?.role ?? 'unknown'}
           </Badge>
+        }
+        actions={
+          <Button
+            variant="secondary"
+            size="md"
+            leftIcon={
+              <RefreshCw
+                className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
+              />
+            }
+            onClick={() => void fetchAuditEvents()}
+          >
+            Refresh
+          </Button>
         }
       />
 
-      {/* Summary Cards */}
-      <section aria-label="Audit summary metrics">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard
-            title="Total Events"
-            value={summary.total}
-            variant="navy"
-            caption="Recorded demo events"
-            icon={<ShieldCheck className="h-5 w-5" />}
-          />
-          <StatCard
-            title="Successful Events"
-            value={summary.success}
-            variant="success"
-            caption="Completed without warnings"
-            icon={<CheckCircle2 className="h-5 w-5" />}
-          />
-          <StatCard
-            title="Policy / Stock Warnings"
-            value={summary.warning}
-            variant="warning"
-            caption="Shortage alerts triggered"
-            icon={<AlertTriangle className="h-5 w-5" />}
-          />
-          <StatCard
-            title="Failed Events"
-            value={summary.failed}
-            variant="danger"
-            caption="Simulated SAP validation error"
-            icon={<XCircle className="h-5 w-5" />}
-          />
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-[var(--radius-card)] border border-danger-200 bg-danger-50 px-4 py-3 text-xs text-danger-800"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-700" />
+          <span>{error}</span>
         </div>
-      </section>
+      )}
 
-      {/* Audit Table & Filter Toolbar */}
-      <section aria-label="Audit history table">
-        <Card padding="none" className="overflow-hidden">
-          <div className="flex flex-col gap-3 border-b border-border-subtle px-4 py-4 sm:px-5 xl:flex-row xl:items-center xl:justify-between">
-            <div className="w-full xl:max-w-sm">
-              <Input
-                type="search"
-                inputSize="sm"
-                placeholder="Search event ID, user, action, or PR ID..."
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                leftIcon={<Search className="h-4 w-4" />}
-                aria-label="Search audit events"
-              />
-            </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <StatCard
+          title="Total Audit Events"
+          value={events.length}
+          variant="navy"
+          caption="Returned by backend"
+          icon={<ShieldCheck className="h-5 w-5" />}
+        />
+        <StatCard
+          title="Approval Events"
+          value={
+            events.filter((e) => e.action.includes('APPROVED') || e.action.includes('REJECTED')).length
+          }
+          variant="success"
+          caption="Finance & Management"
+          icon={<User className="h-5 w-5" />}
+        />
+        <StatCard
+          title="AI & ERP Events"
+          value={
+            events.filter(
+              (e) =>
+                e.action.startsWith('AI_') ||
+                e.action.startsWith('ERP_') ||
+                e.action === 'QUOTES_COMPARED',
+            ).length
+          }
+          variant="info"
+          caption="Policy queries, quotes & SAP"
+          icon={<Calendar className="h-5 w-5" />}
+        />
+      </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Select
-                aria-label="Filter by date"
-                selectSize="sm"
-                options={AUDIT_DATE_FILTER_OPTIONS}
-                value={dateFilter}
-                onChange={(event) => setDateFilter(event.target.value)}
-                containerClassName="w-36"
-              />
-              <Select
-                aria-label="Filter by action"
-                selectSize="sm"
-                options={AUDIT_ACTION_FILTER_OPTIONS}
-                value={actionFilter}
-                onChange={(event) =>
-                  setActionFilter(
-                    event.target.value as 'all' | AuditActionCategory,
-                  )
-                }
-                containerClassName="w-44"
-              />
-              <Select
-                aria-label="Filter by status"
-                selectSize="sm"
-                options={AUDIT_STATUS_FILTER_OPTIONS}
-                value={statusFilter}
-                onChange={(event) =>
-                  setStatusFilter(
-                    event.target.value as 'all' | AuditEventStatus,
-                  )
-                }
-                containerClassName="w-36"
-              />
-              {hasActiveFilters && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  leftIcon={<X className="h-3.5 w-3.5" />}
-                  onClick={handleResetFilters}
-                >
-                  Clear
-                </Button>
-              )}
-            </div>
+      <Card padding="none" className="overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-border-subtle px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="w-full sm:max-w-sm">
+            <Input
+              type="search"
+              inputSize="sm"
+              placeholder="Search actor, action, entity ID..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              leftIcon={<Search className="h-4 w-4" />}
+            />
           </div>
-
-          <Table
-            columns={columns}
-            data={filteredEvents}
-            getRowKey={(row) => row.id}
-            caption="Enterprise audit log history"
-            onRowClick={(row) => setSelectedEvent(row)}
-            className="rounded-none border-0 shadow-none"
-            emptyState={
-              <EmptyState
-                bordered={false}
-                compact
-                title="No matching audit events"
-                description="Try adjusting your search term or clearing the date, action, and status filters."
-                action={
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleResetFilters}
-                  >
-                    Clear filters
-                  </Button>
-                }
-              />
-            }
-          />
-
-          <div className="flex items-center justify-between border-t border-border-subtle bg-surface-subtle/60 px-5 py-2.5 text-xs text-ink-muted">
-            <span>
-              Showing{' '}
-              <span className="font-semibold text-ink-primary tabular-nums">
-                {filteredEvents.length}
-              </span>{' '}
-              of{' '}
-              <span className="font-semibold text-ink-primary tabular-nums">
-                {AUDIT_LOG_EVENTS.length}
-              </span>{' '}
-              audit events
-            </span>
-            <span className="hidden sm:inline">
-              Click any event row to inspect full compliance metadata
-            </span>
+          <div className="flex items-center gap-2">
+            <Select
+              aria-label="Filter by action"
+              selectSize="sm"
+              options={actionOptions}
+              value={actionFilter}
+              onChange={(e) => setActionFilter(e.target.value)}
+              containerClassName="w-48"
+            />
+            {(searchQuery || actionFilter !== 'all') && (
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<X className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  setSearchQuery('')
+                  setActionFilter('all')
+                }}
+              >
+                Clear
+              </Button>
+            )}
           </div>
-        </Card>
-      </section>
+        </div>
 
-      {/* Detailed Event View Modal */}
+        <Table
+          columns={columns}
+          data={filteredEvents}
+          getRowKey={(row) => row.id}
+          isLoading={isLoading}
+          loadingMessage="Fetching backend audit events..."
+          onRowClick={(row) => setSelectedEvent(row)}
+          className="rounded-none border-0 shadow-none"
+          emptyState={
+            <EmptyState
+              bordered={false}
+              compact
+              title="No audit events available"
+              description={
+                error
+                  ? 'Switch to Finance, Management, or Admin role in the header to view audit logs.'
+                  : 'Events will appear here as requests, policy queries, approvals, and ERP postings occur.'
+              }
+            />
+          }
+        />
+      </Card>
+
       <Modal
         isOpen={Boolean(selectedEvent)}
         onClose={() => setSelectedEvent(null)}
-        size="lg"
-        title={selectedEvent ? `${selectedEvent.id} — ${selectedEvent.action}` : undefined}
-        description={selectedEvent?.actionSummary}
+        size="md"
+        title={selectedEvent?.action}
+        description={selectedEvent?.id}
         footer={
-          selectedEvent && (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<FileText className="h-3.5 w-3.5" />}
-                onClick={() => {
-                  setSelectedEvent(null)
-                  navigate('/procurement-requests')
-                }}
-              >
-                Open Procurement Requests
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setSelectedEvent(null)}
-              >
-                Close
-              </Button>
-            </div>
-          )
+          <Button variant="primary" onClick={() => setSelectedEvent(null)}>
+            Close
+          </Button>
         }
       >
         {selectedEvent && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-subtle px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant={AUDIT_ACTION_BADGE_VARIANT[selectedEvent.action]}
-                  size="sm"
-                >
-                  {selectedEvent.action}
-                </Badge>
-                <Badge
-                  variant={AUDIT_STATUS_BADGE_VARIANT[selectedEvent.status]}
-                  size="sm"
-                  dot
-                >
-                  {selectedEvent.status}
-                </Badge>
-              </div>
-              <span className="font-mono text-xs font-semibold text-navy-800">
-                {selectedEvent.relatedRequest}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-                  <User className="h-3.5 w-3.5 text-ink-subtle" />
-                  Actor
-                </div>
-                <p className="mt-1 text-sm font-semibold text-ink-primary">
-                  {selectedEvent.user}
-                </p>
-                <p className="text-xs text-ink-muted">
-                  {selectedEvent.userRole}
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded border border-border-subtle p-2.5">
+                <span className="text-ink-muted">Actor ID</span>
+                <p className="mt-0.5 font-mono font-semibold text-ink-primary">
+                  {selectedEvent.actor_id}
                 </p>
               </div>
-
-              <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-                  <Building2 className="h-3.5 w-3.5 text-ink-subtle" />
-                  Department
-                </div>
-                <p className="mt-1 text-sm font-semibold text-ink-primary">
-                  {selectedEvent.department}
-                </p>
-              </div>
-
-              <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-                  <Calendar className="h-3.5 w-3.5 text-ink-subtle" />
-                  Timestamp
-                </div>
-                <p className="mt-1 tabular-nums text-sm font-medium text-ink-primary">
-                  {selectedEvent.dateTimeDisplay}
-                </p>
-              </div>
-
-              <div className="rounded-[var(--radius-control)] border border-border-subtle p-3">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-                  <Globe className="h-3.5 w-3.5 text-ink-subtle" />
-                  Source Module &amp; IP
-                </div>
-                <p className="mt-1 text-sm font-medium text-ink-primary">
-                  {selectedEvent.sourceModule}
-                </p>
-                <p className="font-mono text-[11px] text-ink-muted">
-                  {selectedEvent.ipAddress}
+              <div className="rounded border border-border-subtle p-2.5">
+                <span className="text-ink-muted">Timestamp</span>
+                <p className="mt-0.5 tabular-nums text-ink-primary">
+                  {formatDateTime(selectedEvent.created_at)}
                 </p>
               </div>
             </div>
-
-            <div className="space-y-1.5">
-              <h3 className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                Event Details
-              </h3>
-              <p className="rounded-[var(--radius-control)] border border-border-subtle bg-surface p-3.5 text-xs leading-relaxed text-ink-secondary">
-                {selectedEvent.details}
+            <div className="rounded border border-border-subtle p-2.5">
+              <span className="text-ink-muted">Entity Reference</span>
+              <p className="mt-0.5 font-mono text-navy-800">
+                {selectedEvent.entity_type} · {selectedEvent.entity_id}
               </p>
             </div>
-
-            {selectedEvent.metadata.length > 0 && (
-              <div className="space-y-2 border-t border-border-subtle pt-4">
-                <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                  <Layers className="h-3.5 w-3.5 text-ink-subtle" />
-                  Captured Event Context
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {selectedEvent.metadata.map((item) => (
-                    <div
-                      key={item.label}
-                      className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border border-border-subtle bg-surface-subtle/60 px-3 py-2 text-xs"
-                    >
-                      <span className="text-ink-muted">{item.label}</span>
-                      <span className="font-medium text-ink-primary">
-                        {item.value}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <div className="space-y-1">
+              <span className="text-ink-muted">Event Details JSON</span>
+              <pre className="overflow-x-auto rounded border border-border-subtle bg-surface-subtle p-3 font-mono text-[11px] text-ink-primary">
+                {JSON.stringify(selectedEvent.details, null, 2)}
+              </pre>
+            </div>
           </div>
         )}
       </Modal>
